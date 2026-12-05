@@ -1,0 +1,61 @@
+name: Build Test APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/build-test-apk.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept licenses and install SDK 36
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Build release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --stacktrace
+
+      - name: Sign APK with test keystore
+        run: |
+          keytool -genkeypair -v -keystore /tmp/test.jks -storepass test1234 -keypass test1234 \
+            -alias test -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname "CN=PixelHabit Test, OU=Test, O=Test, L=An Giang, ST=An Giang, C=VN"
+          UNSIGNED=$(find app/build/outputs/apk/release -name "*.apk" | head -1)
+          echo "Unsigned: $UNSIGNED"
+          $ANDROID_HOME/build-tools/36.0.0/zipalign -v -p 4 "$UNSIGNED" /tmp/aligned.apk
+          $ANDROID_HOME/build-tools/36.0.0/apksigner sign --ks /tmp/test.jks --ks-pass pass:test1234 \
+            --key-pass pass:test1234 --out PixelHabit-v1.0-test.apk /tmp/aligned.apk
+          $ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs PixelHabit-v1.0-test.apk
+          ls -lh PixelHabit-v1.0-test.apk
+          $ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer manifest application-id PixelHabit-v1.0-test.apk || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer manifest version-name PixelHabit-v1.0-test.apk || true
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0-test
+          name: PixelHabit v1.0 TEST
+          body: |
+            Ban build TEST tu ma nguon Rywent/PixelHabit (fork nguyenndi/PixelHabit).
+            APK release da ky bang keystore test tam thoi trong CI - cai truc tiep de test, khong dung cho phat hanh.
+            applicationId: com.rywent.pixelhabit - minSdk 30 (Android 11+)
+          files: PixelHabit-v1.0-test.apk
